@@ -1,60 +1,102 @@
-import { lockedCluePresent } from "./fallback.js";
-
 const BANNED = /\b(child|kid|minor|underage|teen)\b/i;
 
-export async function generateRoom(view, timeoutMs = 4000) {
-  const prompt = [
-    "Describe one room of a seedy adult nightlife adventure in two sentences.",
-    "Keep every person an adult. No explicit acts. No new exits, items, prices, or phone numbers.",
-    `Role: ${view.role}.`,
-    `Visible: ${view.items.join(", ") || "none"}.`,
-    `People: ${view.people.map((p) => `${p.name}, ${p.age}`).join("; ") || "none"}.`,
-    `Locked description: ${view.description}`,
-  ].join(" ");
-  const text = await fetchText(prompt, timeoutMs);
-  if (!text || BANNED.test(text)) return null;
-  if (/\b\d{3}-\d{4}\b/.test(text) && !view.description.includes(text.match(/\b\d{3}-\d{4}\b/)[0])) return null;
-  return text;
-}
-
-export async function generatePicture(view, timeoutMs = 6000) {
-  const prompt = encodeURIComponent(
-    `Adult nightlife illustration, no text, no minors, clothed people. ${view.role}. ${view.description}`.slice(0, 300),
-  );
-  const url = `https://image.pollinations.ai/prompt/${prompt}?width=768&height=512&nologo=true`;
-  const ok = await probe(url, timeoutMs);
-  return ok ? url : null;
-}
-
-export function acceptClue(kind, text, fallback) {
-  if (text && lockedCluePresent(kind, text) && !BANNED.test(text)) return text;
-  return fallback;
-}
-
-async function fetchText(prompt, timeoutMs) {
+export async function generationStatus(timeoutMs = 2500) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const url = `https://text.pollinations.ai/${encodeURIComponent(prompt)}`;
-    const res = await fetch(url, { signal: ctrl.signal });
-    if (!res.ok) return null;
-    const text = (await res.text()).trim();
-    return text.slice(0, 500);
+    const res = await fetch("/api/generation", { signal: ctrl.signal });
+    if (!res.ok) return { available: false, provider: "grok" };
+    const data = await res.json();
+    return { available: !!data.available, provider: "grok" };
   } catch {
-    return null;
+    return { available: false, provider: "grok" };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function probe(url, timeoutMs) {
+export async function generateRoom(view, timeoutMs = 12000) {
+  const data = await postJson("/api/room", { view: publicView(view) }, timeoutMs);
+  const text = cleanText(data?.text, 500);
+  if (!text || BANNED.test(text)) return null;
+  const phone = text.match(/\b\d{3}-\d{4}\b/);
+  if (phone && !String(view.description || "").includes(phone[0])) return null;
+  return text;
+}
+
+export async function generateTalk(talk, view, timeoutMs = 12000) {
+  if (!talk || talk.locked) return null;
+  const data = await postJson("/api/talk", { talk: publicTalk(talk), view: publicView(view) }, timeoutMs);
+  const text = cleanText(data?.text, 400);
+  if (!text || BANNED.test(text)) return null;
+  if (!keepsTalkFacts(talk.fallback, text)) return null;
+  return text;
+}
+
+export async function generatePicture(view, timeoutMs = 30000) {
+  const data = await postJson("/api/picture", { view: publicView(view) }, timeoutMs);
+  if (!data?.b64 || !data?.mime) return null;
+  if (!/^image\/(jpeg|png|webp)$/.test(data.mime)) return null;
+  return `data:${data.mime};base64,${data.b64}`;
+}
+
+export function acceptClue(kind, text, fallback) {
+  if (text && !BANNED.test(text)) return text;
+  return fallback;
+}
+
+function publicView(view) {
+  return {
+    room: view.room,
+    role: view.role,
+    items: view.items || [],
+    people: (view.people || []).map((p) => ({ name: p.name, age: p.age })),
+    tone: view.tone,
+    description: view.description,
+  };
+}
+
+function publicTalk(talk) {
+  return {
+    name: talk.name,
+    age: talk.age,
+    job: talk.job,
+    voice: talk.voice,
+    trust: talk.trust,
+    playerText: talk.playerText,
+    fallback: talk.fallback,
+    tone: talk.tone,
+  };
+}
+
+function cleanText(value, max) {
+  const text = String(value || "").replace(/\s+/g, " ").trim();
+  return text ? text.slice(0, max) : "";
+}
+
+function keepsTalkFacts(fallback, text) {
+  const source = String(fallback || "");
+  const reply = String(text || "");
+  const money = source.match(/\$\d+/g) || [];
+  if (money.some((amount) => !reply.includes(amount) && !reply.includes(amount.slice(1)))) return false;
+  if (/empty-handed/i.test(source) && !/gift|empty|candy|flower|ring|present|decent/i.test(reply)) return false;
+  return true;
+}
+
+async function postJson(path, body, timeoutMs) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { method: "GET", signal: ctrl.signal });
-    return res.ok;
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    return await res.json();
   } catch {
-    return false;
+    return null;
   } finally {
     clearTimeout(timer);
   }

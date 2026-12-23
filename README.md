@@ -2,11 +2,16 @@
 
 The original 1981 Apple II sources and disk image by Chuck Benton stay in this repository, unchanged.
 
-`index.html` is a browser remake. The engine keeps the 1981 map, items, prices, score, and puzzle gates. A model may describe rooms and conversation, and the game remains playable when generation is off.
+`index.html` is a browser remake. The engine keeps the 1981 map, items, prices, score, clues, consent, and puzzle gates. When generation is on, Grok (xAI) may describe rooms, answer talk, and draw pictures. Authored fallbacks keep the game playable when Grok is unavailable.
 
-Open `index.html` through a local server, confirm you are 18 or older, and type commands. `HELP`, `HINT`, `JOURNAL`, `SAVE`, and `UNDO` are available. `softporn.html` is the earlier 2025 page.
+Serve the remake with the Node server so the browser talks to local routes and never sees an API key:
 
 ```bash
-python3 -m http.server 8765 --bind 127.0.0.1
+export XAI_API_KEY=your-key-here
+npm start
 node tests/engine.test.mjs
 ```
+
+The required secret name is `XAI_API_KEY`. Set it in the environment of the machine that runs `server.mjs`. Do not put the key in the repository or in client-side code. Without that variable, `/api/generation` reports Grok as unavailable and the remake uses the authored text.
+
+Open `http://127.0.0.1:8765`, confirm you are 18 or older, and type commands. `HELP`, `HINT`, `JOURNAL`, `SAVE`, and `UNDO` are available. `softporn.html` is the earlier 2025 page.

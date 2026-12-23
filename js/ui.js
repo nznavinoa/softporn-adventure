@@ -1,5 +1,5 @@
-import { createGame, command, exportState, importState, snapshotView, applyGeneratedRoom } from "./engine.js";
-import { generateRoom, generatePicture } from "./narrator.js";
+import { createGame, command, exportState, importState, snapshotView, snapshotTalk, applyGeneratedRoom } from "./engine.js";
+import { generateRoom, generateTalk, generatePicture, generationStatus } from "./narrator.js";
 import { randomSeed } from "./rng.js";
 
 const SAVE_KEY = "softporn-adventure-save";
@@ -7,6 +7,8 @@ const $ = (id) => document.getElementById(id);
 
 let state = null;
 let ageOk = false;
+let grokReady = false;
+const pictures = new Map();
 
 function print(lines) {
   const log = $("log");
@@ -39,11 +41,17 @@ function print(lines) {
   refreshPicture();
 }
 
+function generationLabel() {
+  if (!state) return "off";
+  if (!state.generation) return "off";
+  return grokReady ? "on, Grok" : "on, fallback";
+}
+
 function renderMeta() {
   if (!state) return;
   const view = snapshotView(state);
   $("status").textContent = `${view.roomName} · ${view.money === 0 ? "$0" : "$" + view.money} · score ${view.score}/3 · seed ${view.seed}`;
-  $("help").textContent = `Exits: ${view.exits.join(", ") || "by magic"}. Generation ${state.generation ? "on" : "off"}. Tone ${state.tone}.`;
+  $("help").textContent = `Exits: ${view.exits.join(", ") || "by magic"}. Generation ${generationLabel()}. Tone ${state.tone}.`;
 }
 
 async function refreshPicture() {
@@ -56,7 +64,17 @@ async function refreshPicture() {
     return;
   }
   const view = snapshotView(state);
+  const cacheKey = `${state.seed}:${state.room}`;
+  if (pictures.has(cacheKey)) {
+    img.src = pictures.get(cacheKey);
+    img.classList.remove("hidden");
+    ph.classList.add("hidden");
+    img.alt = `Picture of the ${view.role}`;
+    return;
+  }
   ph.textContent = "Drawing the room…";
+  img.classList.add("hidden");
+  ph.classList.remove("hidden");
   const url = await generatePicture(view);
   if (!state.pictures) return;
   if (!url) {
@@ -65,11 +83,13 @@ async function refreshPicture() {
     ph.textContent = "No picture. The text game continues.";
     return;
   }
+  pictures.set(cacheKey, url);
   img.onload = () => {
     img.classList.remove("hidden");
     ph.classList.add("hidden");
   };
   img.onerror = () => {
+    pictures.delete(cacheKey);
     img.classList.add("hidden");
     ph.classList.remove("hidden");
     ph.textContent = "No picture. The text game continues.";
@@ -88,10 +108,24 @@ async function maybeGenerate(room) {
   }
 }
 
-function startRun() {
+async function maybeTalk(lines) {
+  const talk = snapshotTalk(state);
+  if (!state?.generation || !talk || talk.locked) return lines;
+  const text = await generateTalk(talk, snapshotView(state));
+  if (!text) return lines;
+  const next = [...lines];
+  const index = next.lastIndexOf(talk.fallback);
+  if (index >= 0) next[index] = text;
+  else next.push(text);
+  return next;
+}
+
+async function startRun() {
   const seedField = $("seed").value.trim();
   const seed = seedField ? Number(seedField) >>> 0 : randomSeed();
   $("seed").value = String(seed);
+  pictures.clear();
+  grokReady = (await generationStatus()).available;
   state = createGame({
     seed,
     tone: $("tone").value,
@@ -118,11 +152,12 @@ function loadSave() {
   print(["Loaded the saved night.", ...command(state, "LOOK")]);
 }
 
-function submit(text) {
+async function submit(text) {
   if (!state) return;
   $("log").textContent += `\n> ${text}`;
   const roomBefore = state.room;
-  print(command(state, text));
+  const lines = await maybeTalk(command(state, text));
+  print(lines);
   if (state && state.room !== roomBefore) maybeGenerate(state.room);
 }
 

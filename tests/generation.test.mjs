@@ -1,0 +1,78 @@
+import { spawn } from "node:child_process";
+import { createGame, command, snapshotTalk } from "../js/engine.js";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.join(root, "..");
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+function run(state, text) {
+  return command(state, text).join("\n");
+}
+
+const talk = createGame({ seed: 1981, generation: true });
+const greeting = run(talk, "TALK TO BARTENDER");
+assert(/Ruth looks over/.test(greeting), "talk fallback stays authored");
+assert(snapshotTalk(talk)?.fallback.includes("Ruth"), "engine records the talk fallback");
+const reply = run(talk, "Hello");
+assert(/I'm listening/.test(reply), "ordinary talk keeps the authored fallback");
+assert(talk.money === 1000 && talk.score === 0 && talk.room === 3, "talk does not change money, score, or room");
+const insult = run(talk, "you are stupid");
+assert(/Don't talk to me like that/.test(insult), "refusal stays an engine line");
+assert(snapshotTalk(talk)?.locked, "insult refusal is locked against rewrite");
+
+const clientFiles = ["js/narrator.js", "js/ui.js", "index.html"];
+for (const file of clientFiles) {
+  const text = fs.readFileSync(path.join(repo, file), "utf8");
+  assert(!/pollinations/i.test(text), `${file} no longer calls Pollinations`);
+  assert(!/XAI_API_KEY\s*[:=]\s*['\"][^'\"]+/.test(text), `${file} does not embed an API key`);
+  assert(!/Bearer\s+[A-Za-z0-9]/.test(text), `${file} does not embed a bearer token`);
+}
+
+const port = 18765;
+const child = spawn(process.execPath, ["server.mjs"], {
+  cwd: repo,
+  env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", XAI_API_KEY: "" },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+
+function waitForServer() {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("server did not start")), 5000);
+    child.stdout.on("data", (chunk) => {
+      if (String(chunk).includes(String(port))) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`server exited ${code}`));
+    });
+  });
+}
+
+try {
+  await waitForServer();
+  const status = await fetch(`http://127.0.0.1:${port}/api/generation`).then((res) => res.json());
+  assert(status.available === false, "missing XAI_API_KEY reports Grok unavailable");
+  assert(status.provider === "grok", "status names Grok");
+  const room = await fetch(`http://127.0.0.1:${port}/api/room`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ view: { role: "bar", description: "A tired bar." } }),
+  });
+  assert(room.status === 503, "room generation fails closed without a key");
+  const page = await fetch(`http://127.0.0.1:${port}/`).then((res) => res.text());
+  assert(page.includes("Softporn Adventure"), "server still serves the remake");
+  const hidden = await fetch(`http://127.0.0.1:${port}/.git/config`);
+  assert(hidden.status === 404, "server does not expose git metadata");
+  console.log("generation tests passed");
+} finally {
+  child.kill("SIGTERM");
+}
