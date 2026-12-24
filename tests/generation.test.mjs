@@ -15,6 +15,9 @@ function run(state, text) {
   return command(state, text).join("\n");
 }
 
+const defaults = createGame({ seed: 1981 });
+assert(defaults.pictures === true, "pictures start on");
+
 const talk = createGame({ seed: 1981, generation: true });
 const greeting = run(talk, "TALK TO BARTENDER");
 assert(/Ruth looks over/.test(greeting), "talk fallback stays authored");
@@ -22,6 +25,7 @@ assert(snapshotTalk(talk)?.fallback.includes("Ruth"), "engine records the talk f
 const reply = run(talk, "Hello");
 assert(/I'm listening/.test(reply), "ordinary talk keeps the authored fallback");
 assert(talk.money === 1000 && talk.score === 0 && talk.room === 3, "talk does not change money, score, or room");
+assert(snapshotTalk(talk)?.history?.length >= 1, "talk keeps a short history for the next reply");
 const insult = run(talk, "you are stupid");
 assert(/Don't talk to me like that/.test(insult), "refusal stays an engine line");
 assert(snapshotTalk(talk)?.locked, "insult refusal is locked against rewrite");
@@ -68,8 +72,15 @@ try {
     body: JSON.stringify({ view: { role: "bar", description: "A tired bar." } }),
   });
   assert(room.status === 503, "room generation fails closed without a key");
+  const picture = await fetch(`http://127.0.0.1:${port}/api/picture`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ view: { role: "bar", description: "A tired bar." } }),
+  });
+  assert(picture.status === 503, "picture generation is still attempted without a key");
   const page = await fetch(`http://127.0.0.1:${port}/`).then((res) => res.text());
   assert(page.includes("Softporn Adventure"), "server still serves the remake");
+  assert(page.includes("Pictures for every room"), "pictures stay on");
   const hidden = await fetch(`http://127.0.0.1:${port}/.git/config`);
   assert(hidden.status === 404, "server does not expose git metadata");
   console.log("generation tests passed");

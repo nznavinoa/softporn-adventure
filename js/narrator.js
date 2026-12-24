@@ -15,7 +15,7 @@ export async function generationStatus(timeoutMs = 2500) {
   }
 }
 
-export async function generateRoom(view, timeoutMs = 12000) {
+export async function generateRoom(view, timeoutMs = 15000) {
   const data = await postJson("/api/room", { view: publicView(view) }, timeoutMs);
   const text = cleanText(data?.text, 500);
   if (!text || BANNED.test(text)) return null;
@@ -24,20 +24,21 @@ export async function generateRoom(view, timeoutMs = 12000) {
   return text;
 }
 
-export async function generateTalk(talk, view, timeoutMs = 12000) {
+export async function generateTalk(talk, view, timeoutMs = 15000) {
   if (!talk || talk.locked) return null;
   const data = await postJson("/api/talk", { talk: publicTalk(talk), view: publicView(view) }, timeoutMs);
-  const text = cleanText(data?.text, 400);
+  const text = cleanText(data?.text, 480);
   if (!text || BANNED.test(text)) return null;
   if (!keepsTalkFacts(talk.fallback, text)) return null;
   return text;
 }
 
-export async function generatePicture(view, timeoutMs = 30000) {
+export async function generatePicture(view, timeoutMs = 45000) {
   const data = await postJson("/api/picture", { view: publicView(view) }, timeoutMs);
   if (!data?.b64 || !data?.mime) return null;
-  if (!/^image\/(jpeg|png|webp)$/.test(data.mime)) return null;
-  return `data:${data.mime};base64,${data.b64}`;
+  if (!/^image\/(jpeg|jpg|png|webp)$/.test(data.mime)) return null;
+  const mime = data.mime === "image/jpg" ? "image/jpeg" : data.mime;
+  return `data:${mime};base64,${data.b64}`;
 }
 
 export function acceptClue(kind, text, fallback) {
@@ -63,9 +64,14 @@ function publicTalk(talk) {
     job: talk.job,
     voice: talk.voice,
     trust: talk.trust,
+    consent: talk.consent,
     playerText: talk.playerText,
     fallback: talk.fallback,
     tone: talk.tone,
+    history: (talk.history || []).map((turn) => ({
+      player: turn.player,
+      line: turn.line,
+    })),
   };
 }
 

@@ -7,7 +7,7 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8765);
 const HOST = process.env.HOST || "127.0.0.1";
 const TEXT_MODEL = process.env.XAI_TEXT_MODEL || "grok-4.6";
-const IMAGE_MODEL = process.env.XAI_IMAGE_MODEL || "grok-imagine-image";
+const IMAGE_MODEL = process.env.XAI_IMAGE_MODEL || "grok-imagine-image-2.0";
 const API_BASES = [
   process.env.XAI_API_BASE,
   "https://api.x.ai/v1",
@@ -59,10 +59,10 @@ function allow(req) {
   const now = Date.now();
   const key = clientIp(req);
   const windowHits = (hits.get(key) || []).filter((t) => now - t < 60_000);
-  if (windowHits.length >= 40) return false;
+  if (windowHits.length >= 60) return false;
   windowHits.push(now);
   hits.set(key, windowHits);
-  return inflight < 4;
+  return inflight < 6;
 }
 
 async function readBody(req, limit = 8000) {
@@ -204,21 +204,25 @@ async function handleTalk(body) {
   const name = clip(talk.name, 40) || "Someone";
   const age = Math.max(25, Number(talk.age) || 25);
   const fallback = clip(talk.fallback, 280);
+  const history = Array.isArray(talk.history) ? talk.history.slice(-6) : [];
   const system = [
-    "You speak as one adult character in a text adventure.",
-    "Stay in character. One or two sentences. No stage directions about score, money, items moving, or doors opening.",
-    "Do not invent phone numbers, prices, or puzzle solutions.",
-    "Keep every fact already present in the fallback line.",
+    `You are ${name}, age ${age}, ${clip(talk.job, 40) || "a person in this district"}.`,
+    `Speak in a ${clip(talk.voice, 40) || "natural"} voice, like a person talking now, not a parser or a narrator.`,
+    "Answer what the player actually said. One to three short sentences. You may greet, joke, refuse, or ask a question.",
+    "Stay in character. No stage directions about score, money, items moving, or doors opening.",
+    "Do not invent phone numbers, prices, puzzle solutions, or a past event that is not in the recent talk.",
+    "Keep every fact already present in the fallback line. You can refuse. Every person is an adult.",
     toneRule(view.tone || talk.tone),
   ].join(" ");
+  const recent = history.map((turn) => `Player: ${clip(turn?.player, 160) || "(greeting)"} / You: ${clip(turn?.line, 200)}`).join(" | ");
   const user = [
-    `Speaker: ${name}, age ${age}, ${clip(talk.job, 40)}, voice ${clip(talk.voice, 40)}.`,
-    `Trust: ${Number(talk.trust) || 0} of 5.`,
+    `Trust: ${Number(talk.trust) || 0} of 5. Consent: ${clip(talk.consent, 20) || "open"}.`,
     `Place: ${view.role}. Visible: ${view.items.join(", ") || "none"}.`,
+    recent ? `Recent talk: ${recent}` : "Recent talk: none yet.",
     `Player said: ${clip(talk.playerText, 200) || "(greeting)"}`,
     `Fallback line that must stay true: ${fallback}`,
   ].join(" ");
-  const text = clip(await complete(system, user, 12000), 400);
+  const text = clip(await complete(system, user, 15000), 480);
   if (!text) throw Object.assign(new Error("empty"), { status: 502 });
   return { text, source: "grok" };
 }
@@ -227,36 +231,41 @@ async function handlePicture(body) {
   const view = safeView(body.view);
   const prompt = clip(
     [
-      "Nightlife illustration, no text, no minors, clothed adults.",
-      view.role,
+      "Cinematic still of a lived-in nightlife interior or street, photographic lighting, no text, no watermark, no minors.",
+      "Every person is an adult, clothed, and shown at a natural distance.",
+      "No explicit scene, no nudity, no sexual act.",
+      `Place: ${view.role}.`,
       view.description,
-      view.people.map((p) => `${p.name}, adult`).join(", "),
+      view.items.length ? `Visible objects: ${view.items.join(", ")}.` : "",
+      view.people.length ? `People present: ${view.people.map((p) => `${p.name}, adult`).join(", ")}.` : "No people in frame unless the place is occupied.",
       toneRule(view.tone),
-    ].join(". "),
-    400,
+    ].filter(Boolean).join(" "),
+    700,
   );
-  const models = [IMAGE_MODEL, "grok-imagine-image-2.0"].filter((model, i, all) => all.indexOf(model) === i);
+  const models = [IMAGE_MODEL, "grok-imagine-image"].filter((model, i, all) => all.indexOf(model) === i);
   let lastError = Object.assign(new Error("unavailable"), { status: 502 });
   for (const model of models) {
     try {
-      const data = await xai("/images/generations", {
+      const payload = {
         model,
         prompt,
         n: 1,
         aspect_ratio: "3:2",
         resolution: "1k",
         response_format: "b64_json",
-      }, 30000);
+      };
+      if (model === "grok-imagine-image-2.0") payload.quality = "low";
+      const data = await xai("/images/generations", payload, 45000);
       const image = data?.data?.[0] || {};
       if (image.b64_json) {
-        return { mime: image.mime_type || "image/jpeg", b64: image.b64_json, source: "grok" };
+        return { mime: image.mime_type || "image/jpeg", b64: image.b64_json, source: "grok", room: view.room };
       }
       if (image.url && /^https:\/\//.test(image.url)) {
         const fetched = await fetch(image.url);
         if (!fetched.ok) continue;
         const buf = Buffer.from(await fetched.arrayBuffer());
         const mime = fetched.headers.get("content-type") || "image/jpeg";
-        return { mime: mime.split(";")[0], b64: buf.toString("base64"), source: "grok" };
+        return { mime: mime.split(";")[0], b64: buf.toString("base64"), source: "grok", room: view.room };
       }
     } catch (err) {
       lastError = err;

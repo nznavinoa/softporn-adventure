@@ -111,9 +111,10 @@ export function createGame(options = {}) {
     tone: options.tone || "suggestive",
     classicNames: !!options.classicNames,
     generation: !!options.generation,
-    pictures: !!options.pictures,
+    pictures: options.pictures !== false,
     lastCommand: "",
     lastTalk: null,
+    talkLog: [],
     undo: null,
   };
   state.randState = seed;
@@ -874,6 +875,8 @@ function handlePending(state, input, lines) {
 
 function noteTalk(state, id, playerText, fallback, locked) {
   const card = state.cast[id] || {};
+  if (!Array.isArray(state.talkLog)) state.talkLog = [];
+  const history = state.talkLog.filter((turn) => turn.id === id).slice(-6);
   state.lastTalk = {
     id,
     name: card.name || "Someone",
@@ -881,12 +884,16 @@ function noteTalk(state, id, playerText, fallback, locked) {
     job: card.job || "",
     voice: card.voice || "",
     trust: state.trust[id] || 0,
+    consent: state.consent[id] || "open",
     playerText: playerText || "",
     fallback,
     locked: !!locked,
     tone: state.tone,
     room: state.room,
+    history,
   };
+  state.talkLog.push({ id, player: playerText || "", line: fallback });
+  if (state.talkLog.length > 24) state.talkLog.shift();
 }
 
 function sayTalk(state, lines, id, playerText, fallback, locked) {
@@ -1398,7 +1405,8 @@ export function applyGeneratedRoom(state, room, text) {
 }
 
 export function snapshotTalk(state) {
-  return state.lastTalk ? { ...state.lastTalk } : null;
+  if (!state.lastTalk) return null;
+  return { ...state.lastTalk, history: [...(state.lastTalk.history || [])] };
 }
 
 export function snapshotView(state) {
