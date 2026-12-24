@@ -82,5 +82,6 @@ assert(/command is gone/i.test(run(gate, "RAPE")), "removed verb is refused");
 
 const brokeCheck = createGame({ seed: 11 });
 assert(brokeCheck.generation === false, "fallback run starts with generation off");
+assert(brokeCheck.pictures === true, "pictures start on");
 
 console.log("engine tests passed");

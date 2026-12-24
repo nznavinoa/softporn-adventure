@@ -1,5 +1,5 @@
-import { createGame, command, exportState, importState, snapshotView, applyGeneratedRoom } from "./engine.js";
-import { generateRoom, generatePicture } from "./narrator.js";
+import { createGame, command, exportState, importState, snapshotView, snapshotTalk, applyGeneratedRoom } from "./engine.js";
+import { generateRoom, generateTalk, generatePicture, generationStatus } from "./narrator.js";
 import { randomSeed } from "./rng.js";
 
 const SAVE_KEY = "softporn-adventure-save";
@@ -7,6 +7,10 @@ const $ = (id) => document.getElementById(id);
 
 let state = null;
 let ageOk = false;
+let grokReady = false;
+let pictureSeq = 0;
+let pictureRoom = null;
+const pictures = new Map();
 
 function print(lines) {
   const log = $("log");
@@ -24,6 +28,7 @@ function print(lines) {
       if (!state.undo) log.textContent += "\nNothing to undo.";
       else {
         state = importState(state.undo);
+        pictureRoom = null;
         log.textContent += "\nThe last command is undone.";
       }
       continue;
@@ -39,37 +44,60 @@ function print(lines) {
   refreshPicture();
 }
 
+function generationLabel() {
+  if (!state) return "off";
+  if (!state.generation) return "off";
+  return grokReady ? "on, Grok" : "on, fallback";
+}
+
 function renderMeta() {
   if (!state) return;
   const view = snapshotView(state);
   $("status").textContent = `${view.roomName} · ${view.money === 0 ? "$0" : "$" + view.money} · score ${view.score}/3 · seed ${view.seed}`;
-  $("help").textContent = `Exits: ${view.exits.join(", ") || "by magic"}. Generation ${state.generation ? "on" : "off"}. Tone ${state.tone}.`;
+  $("help").textContent = `Exits: ${view.exits.join(", ") || "by magic"}. Generation ${generationLabel()}. Pictures on. Tone ${state.tone}.`;
 }
 
-async function refreshPicture() {
+async function refreshPicture(force = false) {
   const img = $("picture");
   const ph = $("placeholder");
-  if (!state || !state.pictures) {
-    img.classList.add("hidden");
-    ph.classList.remove("hidden");
-    ph.textContent = "Pictures are off.";
+  if (!state) return;
+  state.pictures = true;
+  const view = snapshotView(state);
+  const cacheKey = `${state.seed}:${state.room}`;
+  if (!force && pictureRoom === state.room && pictures.has(cacheKey)) {
+    img.src = pictures.get(cacheKey);
+    img.classList.remove("hidden");
+    ph.classList.add("hidden");
+    img.alt = `Picture of the ${view.role}`;
     return;
   }
-  const view = snapshotView(state);
+  if (!force && pictureRoom === state.room && ph.dataset.drawing === "1") return;
+  pictureRoom = state.room;
+  const seq = ++pictureSeq;
+  ph.dataset.drawing = "1";
+  ph.dataset.room = String(state.room);
   ph.textContent = "Drawing the room…";
+  img.classList.add("hidden");
+  ph.classList.remove("hidden");
   const url = await generatePicture(view);
-  if (!state.pictures) return;
+  if (seq !== pictureSeq || !state) return;
+  ph.dataset.drawing = "0";
   if (!url) {
+    pictures.delete(cacheKey);
     img.classList.add("hidden");
     ph.classList.remove("hidden");
     ph.textContent = "No picture. The text game continues.";
     return;
   }
+  pictures.set(cacheKey, url);
   img.onload = () => {
+    if (seq !== pictureSeq) return;
     img.classList.remove("hidden");
     ph.classList.add("hidden");
   };
   img.onerror = () => {
+    if (seq !== pictureSeq) return;
+    pictures.delete(cacheKey);
     img.classList.add("hidden");
     ph.classList.remove("hidden");
     ph.textContent = "No picture. The text game continues.";
@@ -88,16 +116,32 @@ async function maybeGenerate(room) {
   }
 }
 
-function startRun() {
+async function maybeTalk(lines) {
+  const talk = snapshotTalk(state);
+  if (!state?.generation || !talk || talk.locked) return lines;
+  const text = await generateTalk(talk, snapshotView(state));
+  if (!text) return lines;
+  const next = [...lines];
+  const index = next.lastIndexOf(talk.fallback);
+  if (index >= 0) next[index] = text;
+  else next.push(text);
+  return next;
+}
+
+async function startRun() {
   const seedField = $("seed").value.trim();
   const seed = seedField ? Number(seedField) >>> 0 : randomSeed();
   $("seed").value = String(seed);
+  pictures.clear();
+  pictureRoom = null;
+  grokReady = (await generationStatus()).available;
+  $("pictures").checked = true;
   state = createGame({
     seed,
     tone: $("tone").value,
     classicNames: $("classic").checked,
     generation: $("generation").checked,
-    pictures: $("pictures").checked,
+    pictures: true,
   });
   $("log").textContent = "Softporn Adventure. The engine keeps the 1981 rules. Type HELP.";
   print(command(state, "LOOK"));
@@ -112,17 +156,20 @@ function loadSave() {
     return;
   }
   state = importState(JSON.parse(raw));
+  state.pictures = true;
   $("generation").checked = !!state.generation;
-  $("pictures").checked = !!state.pictures;
+  $("pictures").checked = true;
   $("tone").value = state.tone || "suggestive";
+  pictureRoom = null;
   print(["Loaded the saved night.", ...command(state, "LOOK")]);
 }
 
-function submit(text) {
+async function submit(text) {
   if (!state) return;
   $("log").textContent += `\n> ${text}`;
   const roomBefore = state.room;
-  print(command(state, text));
+  const lines = await maybeTalk(command(state, text));
+  print(lines);
   if (state && state.room !== roomBefore) maybeGenerate(state.room);
 }
 
@@ -138,6 +185,8 @@ function confirmAge() {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
+  $("generation").checked = true;
+  $("pictures").checked = true;
   $("enter").addEventListener("click", confirmAge);
   $("restart").addEventListener("click", () => ageOk && startRun());
   $("save").addEventListener("click", () => state && submit("SAVE"));
@@ -162,8 +211,9 @@ window.addEventListener("DOMContentLoaded", () => {
     renderMeta();
   });
   $("pictures").addEventListener("change", () => {
-    if (state) state.pictures = $("pictures").checked;
-    refreshPicture();
+    $("pictures").checked = true;
+    if (state) state.pictures = true;
+    refreshPicture(true);
   });
   $("tone").addEventListener("change", () => {
     if (!state) return;

@@ -20,8 +20,8 @@
     </label>
     <label>Seed <input id="seed" inputmode="numeric" placeholder="random"></label>
     <label><input id="classic" type="checkbox"> Classic room and role names</label>
-    <label><input id="generation" type="checkbox"> Generated descriptions, if the model answers</label>
-    <label><input id="pictures" type="checkbox"> Pictures, if generation is available</label>
+    <label><input id="generation" type="checkbox" checked> Generated descriptions and talk, if Grok answers</label>
+    <label><input id="pictures" type="checkbox" checked disabled> Pictures for every room</label>
     <div class="row">
       <button id="enter" type="button">Enter</button>
     </div>
@@ -50,7 +50,7 @@
     </section>
     <aside class="panel side">
       <img id="picture" class="hidden" alt="">
-      <div id="placeholder" class="placeholder">Pictures are off.</div>
+      <div id="placeholder" class="placeholder">Drawing the room…</div>
       <div class="row">
         <button id="journal-now" type="button">Now</button>
         <button id="journal-people" type="button">People</button>

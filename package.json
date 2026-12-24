@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/engine.test.mjs && node tests/winpath.test.mjs",
-    "start": "python3 -m http.server 8765 --bind 127.0.0.1"
+    "test": "node tests/engine.test.mjs && node tests/winpath.test.mjs && node tests/generation.test.mjs",
+    "start": "node server.mjs"
   }
 }

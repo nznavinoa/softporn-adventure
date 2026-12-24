@@ -111,8 +111,10 @@ export function createGame(options = {}) {
     tone: options.tone || "suggestive",
     classicNames: !!options.classicNames,
     generation: !!options.generation,
-    pictures: !!options.pictures,
+    pictures: options.pictures !== false,
     lastCommand: "",
+    lastTalk: null,
+    talkLog: [],
     undo: null,
   };
   state.randState = seed;
@@ -871,10 +873,39 @@ function handlePending(state, input, lines) {
   state.pending = null;
 }
 
+function noteTalk(state, id, playerText, fallback, locked) {
+  const card = state.cast[id] || {};
+  if (!Array.isArray(state.talkLog)) state.talkLog = [];
+  const history = state.talkLog.filter((turn) => turn.id === id).slice(-6);
+  state.lastTalk = {
+    id,
+    name: card.name || "Someone",
+    age: card.age || 25,
+    job: card.job || "",
+    voice: card.voice || "",
+    trust: state.trust[id] || 0,
+    consent: state.consent[id] || "open",
+    playerText: playerText || "",
+    fallback,
+    locked: !!locked,
+    tone: state.tone,
+    room: state.room,
+    history,
+  };
+  state.talkLog.push({ id, player: playerText || "", line: fallback });
+  if (state.talkLog.length > 24) state.talkLog.shift();
+}
+
+function sayTalk(state, lines, id, playerText, fallback, locked) {
+  say(lines, fallback);
+  noteTalk(state, id, playerText, fallback, locked);
+}
+
 function talk(state, who, text, lines) {
   const id = who || state.talkWith;
   if (!id || !personHere(state, id)) {
     state.talkWith = null;
+    state.lastTalk = null;
     return say(lines, "They are not here.");
   }
   state.talkWith = id;
@@ -882,8 +913,7 @@ function talk(state, who, text, lines) {
   const said = (text || "").trim();
   if (!said) {
     bumpTrust(state, id, 1);
-    say(lines, `${card.name} looks over. "Evening. I'm ${card.name}."`);
-    return;
+    return sayTalk(state, lines, id, said, `${card.name} looks over. "Evening. I'm ${card.name}."`, false);
   }
   if (/\b(my name is|i'm|i am)\b/i.test(said) === false && said.toLowerCase().includes(card.name.toLowerCase())) {
     state.memories[id].usedName = true;
@@ -891,28 +921,29 @@ function talk(state, who, text, lines) {
   if (/\b(idiot|ugly|stupid)\b/i.test(said)) {
     bumpTrust(state, id, -1);
     state.memories[id].insults += 1;
-    return say(lines, `${card.name} goes quiet. "Don't talk to me like that."`);
+    return sayTalk(state, lines, id, said, `${card.name} goes quiet. "Don't talk to me like that."`, true);
   }
   if (/\b(wine)\b/i.test(said) && id === "discoWoman") {
     state.memories[id].promises.push("wine");
   }
   if (/\b(yes|agree|please|shall we|come with me)\b/i.test(said) && ["upstairsWoman", "discoWoman", "jacuzziWoman"].includes(id)) {
+    state.lastTalk = null;
     return tryEncounter(state, id, lines);
   }
   if (/\b(no|stop|leave me|not now)\b/i.test(said)) {
     state.talkWith = null;
-    return say(lines, `${card.name} nods. You can leave it there.`);
+    return sayTalk(state, lines, id, said, `${card.name} nods. You can leave it there.`, false);
   }
   bumpTrust(state, id, 1);
   if (id === "doorman" && /upstairs|stair/i.test(said)) {
-    if (state.score === 0) return say(lines, `${card.name}: "A thousand dollars and you can go up. I'm not watching television for you."`);
-    if (!state.flags.distracted) return say(lines, `${card.name}: "Not while I'm watching those stairs."`);
-    return say(lines, `${card.name}: "Stairs are open. Don't make a scene."`);
+    if (state.score === 0) return sayTalk(state, lines, id, said, `${card.name}: "A thousand dollars and you can go up. I'm not watching television for you."`, true);
+    if (!state.flags.distracted) return sayTalk(state, lines, id, said, `${card.name}: "Not while I'm watching those stairs."`, true);
+    return sayTalk(state, lines, id, said, `${card.name}: "Stairs are open. Don't make a scene."`, true);
   }
   if (id === "discoWoman") {
-    return say(lines, `${card.name}: "If you want my company, be decent, and don't arrive empty-handed."`);
+    return sayTalk(state, lines, id, said, `${card.name}: "If you want my company, be decent, and don't arrive empty-handed."`, false);
   }
-  say(lines, `${card.name} answers in a ${card.voice} voice. "I'm listening."`);
+  sayTalk(state, lines, id, said, `${card.name} answers in a ${card.voice} voice. "I'm listening."`, false);
 }
 
 function hint(state) {
@@ -991,6 +1022,7 @@ export function importState(data) {
 export function command(state, raw) {
   const lines = [];
   const input = String(raw || "").trim();
+  state.lastTalk = null;
   if (!input) {
     say(lines, "Huh?");
     return lines;
@@ -1370,6 +1402,11 @@ function pour(state, lines) {
 
 export function applyGeneratedRoom(state, room, text) {
   if (text && text.trim()) state.roomText[room] = text.trim();
+}
+
+export function snapshotTalk(state) {
+  if (!state.lastTalk) return null;
+  return { ...state.lastTalk, history: [...(state.lastTalk.history || [])] };
 }
 
 export function snapshotView(state) {
