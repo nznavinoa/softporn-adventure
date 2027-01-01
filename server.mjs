@@ -2,6 +2,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getIdentity } from "./cursor/identity.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8765);
@@ -288,6 +289,10 @@ function safeFile(urlPath) {
 async function onRequest(req, res) {
   const url = new URL(req.url || "/", `http://${HOST}`);
   try {
+    if (url.pathname.startsWith("/api/")) {
+      const identity = await getIdentity(req);
+      if (!identity.verified) return sendJson(res, 401, { error: "unauthorized" });
+    }
     if (req.method === "GET" && url.pathname === "/api/generation") {
       return sendJson(res, 200, { available: !!apiKey(), provider: "grok" });
     }

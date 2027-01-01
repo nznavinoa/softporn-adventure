@@ -87,3 +87,41 @@ try {
 } finally {
   child.kill("SIGTERM");
 }
+
+const lockedPort = 18766;
+const locked = spawn(process.execPath, ["server.mjs"], {
+  cwd: repo,
+  env: { ...process.env, PORT: String(lockedPort), HOST: "127.0.0.1", XAI_API_KEY: "", CURSOR_APP_ID: "app_test" },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+
+function waitForLocked() {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("locked server did not start")), 5000);
+    locked.stdout.on("data", (chunk) => {
+      if (String(chunk).includes(String(lockedPort))) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    locked.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`locked server exited ${code}`));
+    });
+  });
+}
+
+try {
+  await waitForLocked();
+  const denied = await fetch(`http://127.0.0.1:${lockedPort}/api/picture`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ view: { role: "bar", description: "A tired bar." } }),
+  });
+  assert(denied.status === 401, "picture generation refuses a caller with no signed-in viewer");
+  const statusDenied = await fetch(`http://127.0.0.1:${lockedPort}/api/generation`);
+  assert(statusDenied.status === 401, "generation status refuses a caller with no signed-in viewer");
+  console.log("generation auth tests passed");
+} finally {
+  locked.kill("SIGTERM");
+}
