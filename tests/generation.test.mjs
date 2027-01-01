@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createGame, command, snapshotTalk } from "../js/engine.js";
+import { createGame, command, snapshotTalk } from "../public/js/engine.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,7 @@ const insult = run(talk, "you are stupid");
 assert(/Don't talk to me like that/.test(insult), "refusal stays an engine line");
 assert(snapshotTalk(talk)?.locked, "insult refusal is locked against rewrite");
 
-const clientFiles = ["js/narrator.js", "js/ui.js", "index.html"];
+const clientFiles = ["public/js/narrator.js", "public/js/ui.js", "public/index.html"];
 for (const file of clientFiles) {
   const text = fs.readFileSync(path.join(repo, file), "utf8");
   assert(!/pollinations/i.test(text), `${file} no longer calls Pollinations`);

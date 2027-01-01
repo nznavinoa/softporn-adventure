@@ -1,4 +1,4 @@
-import { createGame, command } from "../js/engine.js";
+import { createGame, command } from "../public/js/engine.js";
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);

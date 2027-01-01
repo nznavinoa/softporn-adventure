@@ -1,4 +1,4 @@
-import { createGame, command } from "../js/engine.js";
+import { createGame, command } from "../public/js/engine.js";
 
 function run(state, text) {
   return command(state, text).join("\n");

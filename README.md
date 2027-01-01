@@ -2,9 +2,9 @@
 
 The original 1981 Apple II sources and disk image by Chuck Benton stay in this repository, unchanged.
 
-`index.html` is a browser remake. The engine keeps the 1981 map, items, prices, score, clues, consent, and puzzle gates. Grok (xAI) may describe rooms and answer talk. Every room visit asks for a new picture. Authored fallbacks keep the text game playable when Grok is unavailable.
+`public/index.html` is a browser remake. The engine keeps the 1981 map, items, prices, score, clues, consent, and puzzle gates. Grok (xAI) may describe rooms and answer talk. Every room visit asks for a new picture. Authored fallbacks keep the text game playable when Grok is unavailable.
 
-Serve the remake with the Node server so the browser talks to local routes and never sees an API key:
+The published host serves the files in `public/` and sends `/api` requests to `server.mjs`. Serve the remake locally with the Node server so the browser talks to those routes and never sees an API key:
 
 ```bash
 export XAI_API_KEY=your-key-here
